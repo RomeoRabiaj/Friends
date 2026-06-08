@@ -1,0 +1,970 @@
+// ============================================================
+// Friends Platform — Comprehensive Database Schema
+// ============================================================
+// Tech: PostgreSQL via Prisma ORM
+// Multi-tenancy: Shared table with tenantId discriminator
+// Soft deletes on all business entities
+// ============================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum ConnectionStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+enum CommunityMemberRole {
+  MEMBER
+  MODERATOR
+  ADMIN
+  OWNER
+}
+
+enum ContractStatus {
+  DRAFT
+  PENDING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum ListingStatus {
+  DRAFT
+  PUBLISHED
+  PAUSED
+  ARCHIVED
+  EXPIRED
+}
+
+enum CourseLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  ALL_LEVELS
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  DROPPED
+  EXPIRED
+}
+
+enum LessonType {
+  VIDEO
+  ARTICLE
+  QUIZ
+  ASSIGNMENT
+  LIVE_SESSION
+  DOWNLOADABLE
+}
+
+enum DealStage {
+  LEAD
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+enum DealStatus {
+  OPEN
+  WON
+  LOST
+  ABANDONED
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum SubscriptionInterval {
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum NotificationType {
+  CONNECTION_REQUEST
+  CONNECTION_ACCEPTED
+  MESSAGE_RECEIVED
+  CONTRACT_UPDATE
+  PAYMENT_RECEIVED
+  COURSE_ENROLLMENT
+  REVIEW_RECEIVED
+  DEAL_UPDATE
+  EVENT_REMINDER
+  SYSTEM
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+  COMPLETED
+}
+
+enum TicketStatus {
+  RESERVED
+  CONFIRMED
+  CANCELLED
+  REFUNDED
+  USED
+}
+
+// ============================================================
+// CORE MODELS
+// ============================================================
+
+// --- Multi-Tenancy ---
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  logo      String?
+  website   String?
+  settings  Json?    @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  // Relations
+  users          User[]
+  communities    Community[]
+  courses        Course[]
+  events         Event[]
+  marketplace    ServiceListing[]
+  crmContacts    CrmContact[]
+  crmPipelines   CrmPipeline[]
+  crmDeals       CrmDeal[]
+  subscriptionPlans SubscriptionPlan[]
+  paymentTransactions PaymentTransaction[]
+
+  @@map("tenants")
+}
+
+// --- Users & Authentication ---
+model User {
+  id             String    @id @default(uuid())
+  tenantId       String
+  email          String    @unique
+  passwordHash   String
+  firstName      String
+  lastName       String
+  displayName    String?
+  avatarUrl      String?
+  headline       String?
+  bio            String?
+  location       String?
+  phone          String?
+  role           UserRole  @default(USER)
+  isEmailVerified Boolean  @default(false)
+  isProfileComplete Boolean @default(false)
+  preferences    Json?     @default("{}")
+  lastLoginAt    DateTime?
+  refreshToken   String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  // Relations
+  tenant               Tenant                 @relation(fields: [tenantId], references: [id])
+  communities          CommunityMember[]
+  posts                Post[]
+  postLikes            PostLike[]
+  comments             Comment[]
+  connectionsSent      Connection[]           @relation("SentConnections")
+  connectionsReceived  Connection[]           @relation("ReceivedConnections")
+  conversations        ConversationParticipant[]
+  sentMessages         Message[]              @relation("SentMessages")
+  contractsAsClient    Contract[]             @relation("ClientContracts")
+  contractsAsProvider  Contract[]             @relation("ProviderContracts")
+  serviceListings      ServiceListing[]
+  reviewsAsReviewer    Review[]               @relation("ReviewerReviews")
+  reviewsAsReviewee    Review[]               @relation("RevieweeReviews")
+  instructedCourses    Course[]
+  enrollments          Enrollment[]
+  lessonProgress       LessonProgress[]
+  crmContacts          CrmContact[]
+  crmDeals             CrmDeal[]
+  crmTasks             CrmTask[]
+  notifications        Notification[]
+  eventRegistrations   EventRegistration[]
+  skills               UserSkill[]
+  paymentTransactions  PaymentTransaction[]
+  subscriptions        UserSubscription[]
+  refreshTokens        RefreshToken[]
+
+  @@index([tenantId])
+  @@index([email])
+  @@map("users")
+}
+
+// --- Refresh Tokens ---
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
+
+// ============================================================
+// PROFESSIONAL NETWORKING
+// ============================================================
+
+model Connection {
+  id         String           @id @default(uuid())
+  requesterId String
+  addresseeId String
+  status     ConnectionStatus @default(PENDING)
+  message    String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  requester User @relation("SentConnections", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("ReceivedConnections", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([requesterId])
+  @@index([addresseeId])
+  @@index([status])
+  @@map("connections")
+}
+
+model Post {
+  id        String   @id @default(uuid())
+  authorId  String
+  content   String   @db.Text
+  mediaUrls String[]
+  tags      String[]
+  isPinned  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  author  User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  likes   PostLike[]
+  comments Comment[]
+
+  @@index([authorId])
+  @@index([createdAt])
+  @@map("posts")
+}
+
+model PostLike {
+  id        String   @id @default(uuid())
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@map("post_likes")
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  postId    String
+  authorId  String
+  parentId  String?
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author   User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent   Comment?  @relation("Replies", fields: [parentId], references: [id])
+  replies  Comment[] @relation("Replies")
+
+  @@index([postId])
+  @@index([authorId])
+  @@map("comments")
+}
+
+// ============================================================
+// COMMUNITIES
+// ============================================================
+
+model Community {
+  id          String   @id @default(uuid())
+  tenantId    String
+  name        String
+  slug        String
+  description String?  @db.Text
+  coverImage  String?
+  isPrivate   Boolean  @default(false)
+  requireApproval Boolean @default(true)
+  settings    Json?    @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  tenant    Tenant            @relation(fields: [tenantId], references: [id])
+  members   CommunityMember[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@map("communities")
+}
+
+model CommunityMember {
+  id         String              @id @default(uuid())
+  communityId String
+  userId     String
+  role       CommunityMemberRole @default(MEMBER)
+  joinedAt   DateTime            @default(now())
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, userId])
+  @@index([userId])
+  @@map("community_members")
+}
+
+// ============================================================
+// SKILLS & ENDORSEMENTS
+// ============================================================
+
+model Skill {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  category    String?
+  description String?
+  createdAt   DateTime @default(now())
+
+  users UserSkill[]
+
+  @@index([name])
+  @@map("skills")
+}
+
+model UserSkill {
+  id        String   @id @default(uuid())
+  userId    String
+  skillId   String
+  level     Int      @default(1) // 1-5 proficiency level
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skillId])
+  @@map("user_skills")
+}
+
+// ============================================================
+// MARKETPLACE
+// ============================================================
+
+model ServiceListing {
+  id           String       @id @default(uuid())
+  tenantId     String
+  providerId   String
+  title        String
+  description  String       @db.Text
+  category     String
+  subcategory  String?
+  priceType    String       @default("fixed") // fixed | hourly | package
+  price        Decimal      @db.Decimal(10, 2)
+  currency     String       @default("USD")
+  deliveryDays Int?
+  mediaUrls    String[]
+  tags         String[]
+  status       ListingStatus @default(DRAFT)
+  viewCount    Int          @default(0)
+  metadata     Json?        @default("{}")
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  deletedAt    DateTime?
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  provider   User       @relation(fields: [providerId], references: [id])
+  reviews    Review[]
+  contracts  Contract[]
+
+  @@index([tenantId])
+  @@index([providerId])
+  @@index([category])
+  @@index([status])
+  @@map("service_listings")
+}
+
+model Contract {
+  id             String         @id @default(uuid())
+  listingId      String?
+  clientId       String
+  providerId     String
+  title          String
+  description    String         @db.Text
+  amount         Decimal        @db.Decimal(12, 2)
+  currency       String         @default("USD")
+  status         ContractStatus @default(DRAFT)
+  startDate      DateTime?
+  endDate        DateTime?
+  deliverables   String[]
+  terms          String?        @db.Text
+  paymentIntentId String?
+  clientNotes    String?
+  providerNotes  String?
+  completedAt    DateTime?
+  cancelledAt    DateTime?
+  cancellationReason String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  listing  ServiceListing? @relation(fields: [listingId], references: [id])
+  client   User           @relation("ClientContracts", fields: [clientId], references: [id])
+  provider User           @relation("ProviderContracts", fields: [providerId], references: [id])
+
+  @@index([clientId])
+  @@index([providerId])
+  @@index([status])
+  @@map("contracts")
+}
+
+model Review {
+  id          String   @id @default(uuid())
+  listingId   String?
+  contractId  String?
+  reviewerId  String
+  revieweeId  String
+  rating      Int      // 1-5
+  content     String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  listing  ServiceListing? @relation(fields: [listingId], references: [id])
+  reviewer User           @relation("ReviewerReviews", fields: [reviewerId], references: [id])
+  reviewee User           @relation("RevieweeReviews", fields: [revieweeId], references: [id])
+
+  @@index([listingId])
+  @@index([reviewerId])
+  @@index([revieweeId])
+  @@map("reviews")
+}
+
+// ============================================================
+// COURSE PLATFORM
+// ============================================================
+
+model Course {
+  id          String      @id @default(uuid())
+  tenantId    String
+  instructorId String
+  title       String
+  slug        String
+  description String      @db.Text
+  coverImage  String?
+  category    String
+  level       CourseLevel @default(ALL_LEVELS)
+  price       Decimal     @db.Decimal(10, 2)
+  currency    String      @default("USD")
+  duration    Int?        // Total minutes
+  isPublished Boolean     @default(false)
+  metadata    Json?       @default("{}")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+
+  tenant      Tenant     @relation(fields: [tenantId], references: [id])
+  instructor  User       @relation(fields: [instructorId], references: [id])
+  modules     CourseModule[]
+  enrollments Enrollment[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@index([instructorId])
+  @@map("courses")
+}
+
+model CourseModule {
+  id          String   @id @default(uuid())
+  courseId    String
+  title       String
+  description String?  @db.Text
+  orderIndex  Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course  Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons CourseLesson[]
+
+  @@unique([courseId, orderIndex])
+  @@index([courseId])
+  @@map("course_modules")
+}
+
+model CourseLesson {
+  id          String     @id @default(uuid())
+  moduleId    String
+  title       String
+  description String?    @db.Text
+  type        LessonType @default(VIDEO)
+  contentUrl  String?
+  content     String?    @db.Text
+  duration    Int?       // minutes
+  orderIndex  Int
+  isFree      Boolean    @default(false)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  module   CourseModule     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  progress LessonProgress[]
+
+  @@unique([moduleId, orderIndex])
+  @@index([moduleId])
+  @@map("course_lessons")
+}
+
+model Enrollment {
+  id         String           @id @default(uuid())
+  courseId   String
+  userId     String
+  status     EnrollmentStatus @default(ACTIVE)
+  progress   Float            @default(0) // 0.0 - 100.0
+  enrolledAt DateTime         @default(now())
+  completedAt DateTime?
+  expiresAt  DateTime?
+
+  course   Course          @relation(fields: [courseId], references: [id])
+  user     User            @relation(fields: [userId], references: [id])
+  lessonProgress LessonProgress[]
+
+  @@unique([courseId, userId])
+  @@index([userId])
+  @@index([status])
+  @@map("enrollments")
+}
+
+model LessonProgress {
+  id         String   @id @default(uuid())
+  lessonId   String
+  enrollmentId String
+  userId     String
+  completed  Boolean  @default(false)
+  score      Float?   // For quizzes
+  timeSpent  Int?     // seconds
+  completedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  lesson    CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id])
+
+  @@unique([lessonId, enrollmentId])
+  @@index([userId])
+  @@map("lesson_progress")
+}
+
+// ============================================================
+// CRM
+// ============================================================
+
+model CrmContact {
+  id          String   @id @default(uuid())
+  tenantId    String
+  ownerId     String
+  firstName   String
+  lastName    String
+  email       String?
+  phone       String?
+  company     String?
+  position    String?
+  source      String?
+  notes       String?  @db.Text
+  customFields Json?   @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  tenant Tenant   @relation(fields: [tenantId], references: [id])
+  owner  User     @relation(fields: [ownerId], references: [id])
+  deals  CrmDeal[]
+
+  @@index([tenantId])
+  @@index([ownerId])
+  @@index([email])
+  @@map("crm_contacts")
+}
+
+model CrmPipeline {
+  id          String   @id @default(uuid())
+  tenantId    String
+  name        String
+  description String?
+  stages      Json     // Array of pipeline stage definitions
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  tenant Tenant   @relation(fields: [tenantId], references: [id])
+  deals  CrmDeal[]
+
+  @@index([tenantId])
+  @@map("crm_pipelines")
+}
+
+model CrmDeal {
+  id          String    @id @default(uuid())
+  tenantId    String
+  pipelineId  String
+  contactId   String?
+  ownerId     String
+  title       String
+  value       Decimal   @db.Decimal(12, 2)
+  currency    String    @default("USD")
+  stage       String    // Matches pipeline stage key
+  status      DealStatus @default(OPEN)
+  probability Int?      // 0-100
+  expectedCloseDate DateTime?
+  notes       String?   @db.Text
+  customFields Json?    @default("{}")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  tenant   Tenant     @relation(fields: [tenantId], references: [id])
+  pipeline CrmPipeline @relation(fields: [pipelineId], references: [id])
+  contact  CrmContact? @relation(fields: [contactId], references: [id])
+  owner    User       @relation(fields: [ownerId], references: [id])
+  tasks    CrmTask[]
+
+  @@index([tenantId])
+  @@index([ownerId])
+  @@index([stage])
+  @@index([status])
+  @@map("crm_deals")
+}
+
+model CrmTask {
+  id          String     @id @default(uuid())
+  tenantId    String
+  ownerId     String
+  dealId      String?
+  title       String
+  description String?    @db.Text
+  status      TaskStatus @default(PENDING)
+  priority    TaskPriority @default(MEDIUM)
+  dueDate     DateTime?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  deletedAt   DateTime?
+
+  owner User    @relation(fields: [ownerId], references: [id])
+  deal  CrmDeal? @relation(fields: [dealId], references: [id])
+
+  @@index([ownerId])
+  @@index([dealId])
+  @@index([status])
+  @@map("crm_tasks")
+}
+
+// ============================================================
+// MESSAGING
+// ============================================================
+
+model Conversation {
+  id        String   @id @default(uuid())
+  title     String?  // null for DMs, set for group chats
+  isGroup   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  participants ConversationParticipant[]
+  messages     Message[]
+
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id             String   @id @default(uuid())
+  conversationId String
+  userId         String
+  lastReadAt     DateTime @default(now())
+  joinedAt       DateTime @default(now())
+  leftAt         DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_participants")
+}
+
+model Message {
+  id             String   @id @default(uuid())
+  conversationId String
+  senderId       String
+  content        String   @db.Text
+  messageType    String   @default("text") // text, image, file, system
+  mediaUrl       String?
+  metadata       Json?    @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  deletedAt      DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("SentMessages", fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@map("messages")
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String?          @db.Text
+  data      Json?            @default("{}")
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ============================================================
+// EVENTS
+// ============================================================
+
+model Event {
+  id          String      @id @default(uuid())
+  tenantId    String
+  organizerId String
+  title       String
+  description String      @db.Text
+  slug        String
+  coverImage  String?
+  category    String
+  type        String      @default("in-person") // in-person, virtual, hybrid
+  location    String?
+  venue       String?
+  maxAttendees Int?
+  startDate   DateTime
+  endDate     DateTime
+  timezone    String      @default("UTC")
+  price       Decimal     @db.Decimal(10, 2)
+  currency    String      @default("USD")
+  isFree      Boolean     @default(false)
+  status      EventStatus @default(DRAFT)
+  metadata    Json?       @default("{}")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  deletedAt   DateTime?
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id])
+  registrations EventRegistration[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId])
+  @@index([startDate])
+  @@map("events")
+}
+
+model EventRegistration {
+  id        String       @id @default(uuid())
+  eventId   String
+  userId    String
+  status    TicketStatus @default(CONFIRMED)
+  ticketUrl String?
+  checkedIn Boolean     @default(false)
+  createdAt DateTime    @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@index([userId])
+  @@map("event_registrations")
+}
+
+// ============================================================
+// PAYMENTS & SUBSCRIPTIONS
+// ============================================================
+
+model SubscriptionPlan {
+  id          String               @id @default(uuid())
+  tenantId    String
+  name        String
+  description String?
+  price       Decimal              @db.Decimal(10, 2)
+  currency    String               @default("USD")
+  interval    SubscriptionInterval @default(MONTHLY)
+  features    Json?                @default("{}")
+  stripePriceId String?
+  isActive    Boolean              @default(true)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  deletedAt   DateTime?
+
+  tenant        Tenant             @relation(fields: [tenantId], references: [id])
+  userSubscriptions UserSubscription[]
+
+  @@index([tenantId])
+  @@index([isActive])
+  @@map("subscription_plans")
+}
+
+model UserSubscription {
+  id              String   @id @default(uuid())
+  userId          String
+  planId          String
+  stripeSubscriptionId String?
+  status          String   @default("active") // active, canceled, past_due, trialing
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  canceledAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user User               @relation(fields: [userId], references: [id])
+  plan SubscriptionPlan    @relation(fields: [planId], references: [id])
+
+  @@unique([userId, planId])
+  @@index([userId])
+  @@index([status])
+  @@map("user_subscriptions")
+}
+
+model PaymentTransaction {
+  id              String        @id @default(uuid())
+  tenantId        String
+  userId          String
+  amount          Decimal       @db.Decimal(12, 2)
+  currency        String        @default("USD")
+  status          PaymentStatus @default(PENDING)
+  stripePaymentIntentId String?
+  stripeInvoiceId String?
+  description     String?
+  metadata        Json?         @default("{}")
+  refundAmount    Decimal?      @db.Decimal(12, 2)
+  refundReason    String?
+  contractId      String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  user     User      @relation(fields: [userId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([status])
+  @@index([stripePaymentIntentId])
+  @@map("payment_transactions")
+}
+
+// ============================================================
+// AI COPILOT (Usage Tracking)
+// ============================================================
+
+model AiInteraction {
+  id          String   @id @default(uuid())
+  userId      String
+  tenantId    String
+  feature     String   // content_generation, talent_matching, recommendations, insights
+  prompt      String   @db.Text
+  response    String?  @db.Text
+  model       String   @default("gpt-4")
+  tokensUsed  Int?
+  durationMs  Int?
+  metadata    Json?    @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([tenantId])
+  @@index([feature])
+  @@index([createdAt])
+  @@map("ai_interactions")
+}
+
+// ============================================================
+// FILE MANAGEMENT
+// ============================================================
+
+model File {
+  id          String   @id @default(uuid())
+  tenantId    String?
+  uploaderId  String?
+  originalName String
+  mimeType    String
+  size        Int
+  url         String
+  key         String   @unique  // Storage key
+  folder      String?
+  width       Int?
+  height      Int?
+  duration    Int?     // For video/audio
+  metadata    Json?    @default("{}")
+  createdAt   DateTime @default(now())
+  deletedAt   DateTime?
+
+  @@index([tenantId])
+  @@index([uploaderId])
+  @@index([key])
+  @@map("files")
+}
